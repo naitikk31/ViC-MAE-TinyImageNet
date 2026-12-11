@@ -1,176 +1,98 @@
-# ViC-MAE: Finetuning on Tiny-ImageNet-200
+# ViC-MAE on Tiny-ImageNet-200
 
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C.svg?style=flat&logo=pytorch)](https://pytorch.org)
-[![Model](https://img.shields.io/badge/Model-ViT--Base%2F16-blue.svg)](https://arxiv.org/abs/2010.11929)
-[![Paper](https://img.shields.io/badge/Paper-ECCV%202024-green.svg)](https://arxiv.org/abs/2303.12001)
-[![Top-1 Accuracy](https://img.shields.io/badge/Top--1%20Acc-80.77%25-brightgreen.svg)](#results)
-[![Top-5 Accuracy](https://img.shields.io/badge/Top--5%20Acc-94.39%25-brightgreen.svg)](#results)
+Finetuning a self-supervised Vision Transformer and exploring the reliability of its predictions through a local Flask demo. This project was developed for the Semester 5 Artificial Intelligence course at IIIT Vadodara.
 
-A complete reproduction and adaptation of the finetuning pipeline from **ViC-MAE: Self-Supervised Representation Learning from Images and Video with Contrastive Masked Autoencoders** (ECCV 2024).
+![Training and validation curves](output/20260918-044542-vit_base_patch16-224/training_curves.png)
 
-This repository adapts a pretrained Vision Transformer (`ViT-Base/16`, 85.95M parameters) originally pretrained on ImageNet-1K + Kinetics-400, and finetunes it for 200-class fine-grained image classification on the **Tiny-ImageNet-200** benchmark.
+*Training and validation curves from the Kaggle finetuning run.*
 
----
+## What the project does
 
-## 📌 Key Highlights & Results
+We finetuned the released [ViC-MAE](https://github.com/jeffhernandez1995/ViC-MAE) ViT-Base/16 checkpoint on Tiny-ImageNet-200, a dataset of 200 classes with 100,000 training and 10,000 validation images. ViC-MAE pretraining combines masked image reconstruction with contrastive learning from image and video representations. Our work starts from the released pretrained weights.
 
-- **80.77% Top-1 Accuracy** and **94.39% Top-5 Accuracy** on Tiny-ImageNet validation split.
-- **Fast transfer learning convergence:** Climbed from 12.39% to >60% accuracy within the first 3 epochs.
-- **Interactive Web Demo (`demo.py`):** Offline image uploads, top-five predictions, and a searchable Tiny-ImageNet class list.
-- **Dual execution paths:** Preconfigured for both high-memory cloud training (Kaggle dual-T4) and constrained local GPUs (RTX 3050 4GB with gradient accumulation).
+The web demo accepts an image and displays the top five class predictions. For the matching classifier checkpoint, it also offers:
 
-### Performance Summary
+- Six-view test-time augmentation and temperature-scaled probabilities.
+- A low-confidence warning for predictions that may be unreliable.
+- A separate outside-classes flag based on the energy of the mean raw logits.
+- An optional heatmap showing the original crop, attribution map and overlay.
 
-| Metric | Result |
-| :--- | :--- |
-| **Model Architecture** | Vision Transformer (`vit_base_patch16`, 16×16 patch size) |
-| **Parameters** | 85.95 Million |
-| **Target Dataset** | Tiny-ImageNet-200 (100,000 train / 10,000 validation images) |
-| **Input Resolution** | 224 × 224 (bicubic interpolation & crop) |
-| **Finetuned Epochs** | 33 epochs (Cosine LR schedule with 5-epoch warmup) |
-| **Effective Batch Size** | 128 |
-| **Best Top-1 Accuracy** | **80.77%** |
-| **Best Top-5 Accuracy** | **94.39%** |
-| **Final Validation Loss** | 0.839 |
+Both flags are aids for reviewing predictions. Their performance depends on the kinds of images presented to the model.
 
----
+## Results
 
-## 📈 Training & Validation Curves
+| Evaluation | Top-1 | Top-5 | Scope |
+| --- | ---: | ---: | --- |
+| Final Kaggle training log | 80.77% | 94.39% | Full validation, 33rd completed epoch |
+| Local FP16 evaluation of `checkpoint-20.pth` | 77.26% | 93.31% | Full validation |
+| Single-view FP32 baseline | 77.24% | 93.34% | Held-out half of validation |
+| Six-view reliability pipeline | 78.10% | 93.76% | Held-out half of validation |
 
-The model was finetuned with AdamW, layer-wise learning rate decay (0.75), Mixup (0.8), CutMix (1.0), and label smoothing (0.1).
+The Kaggle run was planned for 40 epochs but stopped after 33 completed epochs because it reached the compute limit. The 33rd-epoch checkpoint was not saved. The measured demo uses `checkpoint-20.pth`. Validation was split by class into 5,000 fit images and 5,000 held-out images for the reliability study. The training run used the validation set for monitoring.
 
-![Training & Validation Curves](output/20260918-044542-vit_base_patch16-224/training_curves.png)
+On the held-out half, expected calibration error decreased from 0.1392 to 0.0224 after temperature scaling. The outside-classes flag accepted 95.66% of held-out Tiny-ImageNet images. These measurements describe the available checkpoint and evaluation datasets.
 
-*Validation accuracy rises smoothly while validation loss steadily drops from 4.20 to 0.84 with no divergence or overfitting.*
+## Run the demo locally
 
----
+The repository includes the app and reliability settings. You must separately obtain:
 
-## 🔬 Interactive Web Demo (`demo.py`)
+1. A finetuned Tiny-ImageNet classifier checkpoint. The pretrained ViC-MAE checkpoint alone cannot supply the trained 200-class head. For the included reliability settings, use the original `checkpoint-20.pth` that matches their recorded SHA-256 hash.
+2. The extracted Tiny-ImageNet dataset, arranged with `train/<class-id>/` and `val/<class-id>/` image folders, plus `wnids.txt` and `words.txt` at the dataset root.
+3. A checkout of the [original ViC-MAE repository](https://github.com/jeffhernandez1995/ViC-MAE) in the `ViC-MAE/` directory.
 
-A local Flask app that ranks the 200 Tiny-ImageNet classes for an uploaded image. It selects a local finetuning checkpoint by default, identifies the loaded file, and uses the validation preprocessing. If a matching evaluation record exists, the header shows its measured accuracy.
+The classifier checkpoint and dataset are not included in this repository. The previous local copy was deleted, so the matching weights must be restored from an existing backup or Kaggle output before the measured demo can run. The included settings verify the checkpoint hash before use.
 
-With the matching `checkpoint-20.pth`, the demo uses six test-time views and temperature-scaled probabilities. The low-confidence warning uses calibrated maximum softmax probability, and the separate outside-classes flag uses raw energy from the mean logits. The **Show heatmap** control compares the center crop, Grad-CAM heatmap, and overlay side by side. Other checkpoints use uncalibrated scores unless matching reliability settings are supplied.
+Create a Python environment with PyTorch, torchvision, NumPy, Pillow and Flask, and pin `timm==0.4.12`. The checkpoint loader uses the PyTorch `weights_only` loading API, so use a compatible PyTorch release. The original project environment used Python 3.11.
 
-- **Theme transition:** A wavy edge and silk strands travel down when switching to dark mode and up when switching to light mode. Reduced-motion mode switches instantly.
-- **Image upload:** Drag and drop, browse, or try a local validation example. The demo limits uploads to 8 MiB and 20 megapixels.
-- **Top-five results:** The demo uses CUDA when available and shows ranked classes with their model scores.
-
-### Running the Demo
-
-With the demo's Python 3.11 or newer environment active, run:
-
-```bash
-python demo.py
-```
-Then open [http://127.0.0.1:5000](http://127.0.0.1:5000) in your browser.
-
-From the project directory on Windows, the local interpreter is `.\.venv-vicmae-cached\env\Scripts\python.exe`.
-
-Use `python demo.py --checkpoint PATH` to select a checkpoint. Run `python eval_tiny_imagenet.py` to evaluate the default checkpoint on the validation split. The evaluator saves a new `validation.json` with the actual image count and metrics under `output/classification_eval/`.
-
-The demo requires the extracted Tiny-ImageNet dataset, the upstream `ViC-MAE/` checkout, and local classifier weights. To explicitly use the settings shipped for the measured checkpoint, run:
-
-```bash
-python demo.py --checkpoint output/20260918-044542-vit_base_patch16-224/checkpoint-20.pth --reliability-settings extension/demo_settings.json
-```
-
-The app verifies the checkpoint hash before applying those settings.
-
----
-
-## 🛠️ Technical Fixes & Engineering Overcomes
-
-During reproduction, several issues in the upstream codebase and environment were identified and resolved:
-
-1. **`timm` Library Breaking Changes:**
-   * *Issue:* Overridden `VisionTransformer.forward_features()` in `models_vit.py` broke under `timm >= 1.0` due to added keyword argument `attn_mask`.
-   * *Fix:* Pinned dependency strictly to `timm==0.4.12` to maintain API compatibility.
-2. **Upstream Standalone Evaluation Bug:**
-   * *Issue:* Running `image_finetune.py` with `--eval` crashed with `UnboundLocalError` because `epoch` was only defined inside the training loop.
-   * *Fix:* Patched line 311 to set `epoch=0` in eval mode.
-3. **Resolution & Patch Embedding Mismatch:**
-   * *Issue:* Tiny-ImageNet images are 64×64 native, but `ViT-Base/16` patch projection requires 224×224 (14×14 patch grid). Passing `--input_size 64` triggers patch assertion failures.
-   * *Fix:* Standardized `--input_size 224` and utilized `RandomResizedCropAndInterpolation` upscaling.
-4. **VRAM Optimization for Consumer Hardware:**
-   * *Issue:* Running batch size 64 exceeded 4 GB VRAM on mobile/desktop GPUs (RTX 3050), triggering Windows shared memory swapping.
-   * *Fix:* Parameterized gradient accumulation (`--batch_size 16 --accum_iter 8`) to maintain the effective batch size of 128 while capping memory at 3.08 GB.
-
----
-
-## 🚀 How to Reproduce
-
-### Option A: Cloud Training on Kaggle (Recommended)
-
-1. Clone or import `vicmae_finetune_tinyimagenet.ipynb` into a Kaggle Notebook.
-2. Attach the [ViC-MAE pretrained checkpoint](https://huggingface.co/jeffhernandez1995/vicmae) as an input dataset.
-3. Select **GPU T4 × 2** accelerator and enable Internet access.
-4. Run the notebook top-to-bottom. Checkpoints and evaluation logs will be generated in `/kaggle/working/output`.
-
-### Option B: Local Training
-
-```bash
-# 1. Clone repository
+```powershell
 git clone https://github.com/naitikk31/ViC-MAE-TinyImageNet.git
 cd ViC-MAE-TinyImageNet
-
-# 2. Set up Python environment
-conda create -n vicmae python=3.9 -y
-conda activate vicmae
-conda install pytorch torchvision pytorch-cuda=11.8 -c pytorch -c nvidia -y
-pip install timm==0.4.12 matplotlib flask
-
-# 3. Clone upstream ViC-MAE repository
-git clone https://github.com/jeffhernandez1995/ViC-MAE ViC-MAE
-
-# 4. Download and structure Tiny-ImageNet
-python setup_tiny_imagenet.py
-
-# 5. Download ViC-MAE checkpoint
-# Download vicmae_pretrain_vit_base_in1k_k400.pth from official repository/HF
-
-# 6. Launch finetuning
-cd ViC-MAE
-python image_finetune.py \
-    --model vit_base_patch16 \
-    --finetune ../vicmae_pretrain_vit_base_in1k_k400.pth \
-    --data_path ../tiny-imagenet-200 \
-    --nb_classes 200 \
-    --epochs 40 \
-    --batch_size 128 \
-    --input_size 224 \
-    --blr 1e-3 \
-    --layer_decay 0.75 \
-    --weight_decay 0.05 \
-    --drop_path 0.1 \
-    --mixup 0.8 \
-    --cutmix 1.0 \
-    --output_dir ../output
+git clone https://github.com/jeffhernandez1995/ViC-MAE.git ViC-MAE
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install torch torchvision numpy pillow flask timm==0.4.12
 ```
 
----
+Install the PyTorch build appropriate for your hardware and Python version. Newer `timm` versions can break this repository's Vision Transformer `forward_features` override.
 
-## 📂 Repository Layout
+After placing the dataset and matching checkpoint in the paths shown below, start the app:
 
-```
-.
-├── demo.py                             # Interactive Flask classifier demo
-├── vicmae_finetune_tinyimagenet.ipynb  # End-to-end self-contained Kaggle notebook
-├── plot_results.py                     # Metric extraction & curve plotting script
-├── setup_tiny_imagenet.py              # Automated download & ImageFolder reorganizer
-├── smoke_test_checkpoint.py            # Checkpoint loader & tensor shape verification
-├── output/
-│   └── 20260918-044542-vit_base_patch16-224/
-│       ├── log.txt                     # JSON lines containing raw training telemetry
-│       ├── training_log.csv            # Tabular training/validation loss & accuracy
-│       └── training_curves.png         # Loss and accuracy curve charts
-├── .gitignore                          # Excludes checkpoints, raw datasets & private reports
-└── README.md
+```powershell
+python demo.py --checkpoint "output/20260918-044542-vit_base_patch16-224/checkpoint-20.pth" --data-path "tiny-imagenet-200" --reliability-settings "extension/demo_settings.json" --port 5000
 ```
 
----
+Open [http://127.0.0.1:5000/](http://127.0.0.1:5000/). The default server binds to localhost. Images are limited to 8 MiB and 20 megapixels.
 
-## 📚 References
+`setup_tiny_imagenet.py` contains a hardcoded path from the original machine. Prepare the ImageFolder layout at your chosen location before running the demo, or update that script for your own environment.
 
-1. **ViC-MAE:** Hernandez, J., Villegas, R., & Ordonez, V. (2024). *ViC-MAE: Self-Supervised Representation Learning from Images and Video with Contrastive Masked Autoencoders.* European Conference on Computer Vision (ECCV 2024). [arXiv:2303.12001](https://arxiv.org/abs/2303.12001)
-2. **Masked Autoencoders:** He, K., Chen, X., Xie, S., Li, Y., Dollár, P., & Girshick, R. (2022). *Masked Autoencoders Are Scalable Vision Learners.* IEEE/CVF CVPR 2022.
-3. **Vision Transformer (ViT):** Dosovitskiy, A., et al. (2021). *An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale.* ICLR 2021.
+## How inference works
+
+```text
+Image upload -> resize and normalize -> six image views -> ViT-B/16
+  -> average view probabilities -> temperature scaling -> top five + confidence warning
+  -> average raw view logits -> energy score -> outside-classes flag
+  -> center-crop class attribution -> optional heatmap
+```
+
+The demo uses the final normalized CLS-token features and a 200-class linear head. The heatmap uses gradients of the selected class logit over patch tokens. Attribution highlights are relative to an individual image and should be interpreted as coarse evidence.
+
+## Repository contents
+
+```text
+demo.py                              Flask application
+classifier_checkpoints.py            Checkpoint selection and loading support
+demo_ui/                             HTML, CSS and JavaScript
+extension/                           Shared inference and attribution code
+vicmae_finetune_tinyimagenet.ipynb   Kaggle finetuning notebook
+output/20260918-044542-vit_base_patch16-224/
+                                     Training log and curves
+setup_tiny_imagenet.py               Dataset preparation script
+```
+
+The full reliability-study runner, generated reports and local demo screenshots were not present in the recovered GitHub copy. The repository retains the shared inference code and measured settings used by the demo.
+
+## References
+
+- Hernandez, Villegas and Ordonez, *ViC-MAE: Self-Supervised Representation Learning from Images and Video with Contrastive Masked Autoencoders*, ECCV 2024. [Paper](https://arxiv.org/abs/2303.12001)
+- He et al., *Masked Autoencoders Are Scalable Vision Learners*, CVPR 2022. [Paper](https://arxiv.org/abs/2111.06377)
+- Liu et al., *Energy-based Out-of-distribution Detection*, NeurIPS 2020. [Paper](https://proceedings.neurips.cc/paper_files/paper/2020/hash/f5496252609c43eb8a3d147ab9b9c006-Abstract.html)
